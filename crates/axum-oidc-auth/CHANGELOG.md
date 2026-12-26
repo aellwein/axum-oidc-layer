@@ -7,6 +7,7 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 ### Changed
 
 - **Action needed if your logout is a link:** the logout now takes only a `POST` from a page of the same origin, so another site cannot log a user out. A `GET` gets `405` with `Allow: POST`, and a cross-site `POST` gets `403` and neither clears the cookie nor ends the session. Sign out with `<form method="post" action="/auth/logout">`. This changes a default in a minor release, for the sake of security.
+- The minimum Rust version is 1.94, up from 1.88.
 
 ### Added
 
