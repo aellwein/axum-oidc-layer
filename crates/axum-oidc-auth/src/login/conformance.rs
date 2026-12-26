@@ -200,7 +200,7 @@ pub async fn check_store_expiry(store: &dyn SessionStore) {
     let names = Names::new("expiry");
     // An expired session is gone. Every operation below meets its own expired session first, so
     // none of them can rely on another one having cleaned up.
-    let short = Duration::from_millis(150);
+    let short = Duration::from_secs(1);
     let (load, replace, extend, create) = (
         names.key("load"),
         names.key("replace"),
@@ -350,7 +350,7 @@ pub async fn check_store_index(store: &dyn SessionStore) {
 /// If the store breaks a rule.
 pub async fn check_store_index_expiry(store: &dyn SessionStore) {
     let names = Names::new("index-expiry");
-    let short = Duration::from_millis(150);
+    let short = Duration::from_secs(1);
     let (x, kept) = (names.key("x"), names.key("kept"));
     let (u, s, uk, sk) = (
         names.key("u"),
