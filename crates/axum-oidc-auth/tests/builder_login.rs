@@ -129,6 +129,16 @@ fn refused(login: impl FnOnce(LoginBuilder) -> LoginBuilder) -> BuildError {
 
 // ---- the browser's side --------------------------------------------------------------------
 
+async fn sign_out(svc: &mut Svc, uri: &str, cookies: &[&str]) -> Response {
+    let mut request = Request::builder().method(Method::POST).uri(uri);
+    if !cookies.is_empty() {
+        request = request.header(header::COOKIE, cookies.join("; "));
+    }
+    svc.call(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
 async fn get(svc: &mut Svc, uri: &str, cookies: &[&str]) -> Response {
     let mut request = Request::builder().method(Method::GET).uri(uri);
     if !cookies.is_empty() {
@@ -331,7 +341,7 @@ async fn the_routes_can_be_moved() {
     );
 
     // The logout sends the browser to the end of the provider's session, even without a session.
-    let out = get(&mut svc, "/signout", &[]).await;
+    let out = sign_out(&mut svc, "/signout", &[]).await;
     assert_eq!(out.status(), StatusCode::SEE_OTHER);
     assert!(
         location(&out).starts_with(&format!("{}/logout", idp.base)),
@@ -349,7 +359,7 @@ async fn the_logout_lands_where_it_was_told_and_can_leave_out_the_id_token_hint(
     let (response, _) = log_in(&mut svc, &idp).await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
 
-    let out = get(&mut svc, "/auth/logout", &[&session]).await;
+    let out = sign_out(&mut svc, "/auth/logout", &[&session]).await;
 
     let target = location(&out);
     assert_eq!(
@@ -755,4 +765,115 @@ fn a_secret_value_has_to_be_long_and_not_empty_enough() {
     assert!(SessionSecret::try_from(SECRET.as_bytes().to_vec()).is_ok());
     assert!(SessionSecret::try_from(SECRET.to_string()).is_ok());
     assert!(SessionSecret::try_from(&b"short"[..]).is_err());
+}
+
+// ---- the strict logout -----------------------------------------------------------------------
+
+async fn logout(
+    svc: &mut Svc,
+    method: Method,
+    headers: &[(&str, &str)],
+    session: &str,
+) -> Response {
+    let mut request = Request::builder()
+        .method(method)
+        .uri("/auth/logout")
+        .header(header::COOKIE, session);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    svc.call(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+/// A service with the strict logout, and the cookie of somebody who is logged in.
+async fn strict_and_logged_in(idp: &Idp) -> (Svc, String) {
+    let mut svc = service_with(idp, |l| l);
+    let (response, _) = log_in(&mut svc, idp).await;
+    let session = cookie_pair(&response, "oidc-session").unwrap();
+    (svc, session)
+}
+
+#[tokio::test]
+async fn a_strict_logout_takes_only_post() {
+    let idp = Idp::start();
+    let (mut svc, session) = strict_and_logged_in(&idp).await;
+
+    for method in [Method::GET, Method::HEAD, Method::PUT, Method::DELETE] {
+        let response = logout(&mut svc, method.clone(), &[], &session).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method}"
+        );
+        assert_eq!(response.headers()[header::ALLOW], "POST", "{method}");
+        assert_eq!(set_cookies(&response), Vec::<String>::new(), "{method}");
+    }
+}
+
+#[tokio::test]
+async fn a_strict_logout_refuses_a_post_of_another_origin() {
+    let idp = Idp::start();
+    let (mut svc, session) = strict_and_logged_in(&idp).await;
+    let own = "http://127.0.0.1:3000";
+
+    for headers in [
+        &[("sec-fetch-site", "cross-site")][..],
+        &[("sec-fetch-site", "same-site")],
+        &[("sec-fetch-site", "cross-site"), ("origin", own)],
+        &[
+            ("sec-fetch-site", "same-origin"),
+            ("sec-fetch-site", "cross-site"),
+        ],
+        &[("origin", "https://evil.example")],
+        &[("origin", "null")],
+        // Another scheme or port is another origin.
+        &[("origin", "https://127.0.0.1:3000")],
+        &[("origin", "http://127.0.0.1:3001")],
+        &[("origin", own), ("origin", "https://evil.example")],
+    ] {
+        let response = logout(&mut svc, Method::POST, headers, &session).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{headers:?}");
+        assert_eq!(set_cookies(&response), Vec::<String>::new(), "{headers:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_strict_logout_takes_a_post_of_this_origin() {
+    let idp = Idp::start();
+    let (mut svc, session) = strict_and_logged_in(&idp).await;
+
+    for headers in [
+        &[("sec-fetch-site", "same-origin")][..],
+        &[("sec-fetch-site", "none")],
+        // A referrer policy can blank the origin of a request of this site.
+        &[("sec-fetch-site", "same-origin"), ("origin", "null")],
+        &[("origin", "http://127.0.0.1:3000")],
+        &[],
+    ] {
+        let response = logout(&mut svc, Method::POST, headers, &session).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{headers:?}");
+        assert!(
+            set_cookies(&response)
+                .iter()
+                .any(|c| c.starts_with("oidc-session=;")),
+            "{headers:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn with_the_strict_logout_off_another_site_can_log_out() {
+    let idp = Idp::start();
+    let mut svc = service_with(&idp, |l| l.strict_logout(false));
+    let cross = [("sec-fetch-site", "cross-site")];
+
+    for method in [Method::GET, Method::POST] {
+        let response = logout(&mut svc, method, &cross, "").await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    }
+    let response = logout(&mut svc, Method::PUT, &[], "").await;
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.headers()[header::ALLOW], "GET");
 }

@@ -190,7 +190,13 @@ async fn a_logout_at_one_instance_ends_the_session_at_the_other() {
     let (mut a, mut b) = (instance(&idp, &store), instance(&idp, &store));
     let cookie = log_in(&mut a, &idp).await;
 
-    let response = get(&mut b, "/auth/logout", Some(&cookie)).await;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/auth/logout")
+        .header(header::COOKIE, cookie.as_str())
+        .body(Body::empty())
+        .unwrap();
+    let response = b.call(request).await.unwrap();
 
     assert!(response.status().is_redirection());
     assert!(!alive(&mut a, &cookie).await);

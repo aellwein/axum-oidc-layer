@@ -110,6 +110,16 @@ fn service(config: Setup) -> Svc {
     config.layer::<User>().layer(App)
 }
 
+async fn sign_out(svc: &mut Svc, uri: &str, cookies: &[&str]) -> Response {
+    let mut request = Request::builder().method(Method::POST).uri(uri);
+    if !cookies.is_empty() {
+        request = request.header(header::COOKIE, cookies.join("; "));
+    }
+    svc.call(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
 async fn get(svc: &mut Svc, uri: &str, cookies: &[&str]) -> Response {
     let mut request = Request::builder().method(Method::GET).uri(uri);
     if !cookies.is_empty() {
@@ -373,7 +383,7 @@ async fn logging_out_revokes_the_session_even_for_someone_who_kept_the_cookie() 
     let cookie = session_cookie(&mut svc, &idp).await;
     assert!(store.load(&key_of(&cookie)).await.unwrap().is_some());
 
-    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+    let response = sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     assert!(response.status().is_redirection());
     assert!(
@@ -394,7 +404,7 @@ async fn the_logout_still_sends_the_id_token_hint_to_the_provider() {
     let mut svc = service(store_config(&idp, &store));
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+    let response = sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     // The hint comes from the record, which is deleted by the same request.
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
@@ -790,7 +800,7 @@ async fn a_logout_revokes_the_refresh_token_and_the_access_token_at_the_provider
     let mut svc = service(store_config(&idp, &store));
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+    let response = sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let sent = revocations(&idp);
@@ -826,7 +836,7 @@ async fn a_client_that_sends_its_secret_in_the_form_does_so_for_the_revocation_t
     );
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    get(&mut svc, "/auth/logout", &[&cookie]).await;
+    sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     let sent = revocations(&idp);
     assert!(
@@ -855,7 +865,7 @@ async fn a_public_client_names_itself_without_a_secret() {
     let mut svc = service(config);
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    get(&mut svc, "/auth/logout", &[&cookie]).await;
+    sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     let sent = revocations(&idp);
     assert_eq!(sent.len(), 2);
@@ -874,7 +884,7 @@ async fn without_a_refresh_token_only_the_access_token_is_revoked() {
     let mut svc = service(store_config(&idp, &store));
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    get(&mut svc, "/auth/logout", &[&cookie]).await;
+    sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     let sent = revocations(&idp);
     assert_eq!(sent.len(), 1, "{sent:?}");
@@ -893,14 +903,14 @@ async fn nothing_is_revoked_when_there_are_no_tokens_or_no_session() {
     let store = Arc::new(InMemorySessionStore::new());
     let mut svc = service(store_config(&idp, &store));
     let cookie = session_cookie(&mut svc, &idp).await;
-    get(&mut svc, "/auth/logout", &[&cookie]).await;
+    sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
     assert!(revocations(&idp).is_empty());
 
     // A logout without a session, and with a cookie that names none.
     let idp = idp_with_refresh_token();
     let mut svc = service(store_config(&idp, &store));
-    get(&mut svc, "/auth/logout", &[]).await;
-    get(&mut svc, "/auth/logout", &["oidc-session=never-issued"]).await;
+    sign_out(&mut svc, "/auth/logout", &[]).await;
+    sign_out(&mut svc, "/auth/logout", &["oidc-session=never-issued"]).await;
     assert!(revocations(&idp).is_empty());
 }
 
@@ -910,7 +920,7 @@ async fn a_session_in_a_cookie_has_no_tokens_to_revoke() {
     let mut svc = service(config_for(&idp));
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+    let response = sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert!(revocations(&idp).is_empty());
@@ -923,7 +933,7 @@ async fn the_revocation_can_be_switched_off() {
     let mut svc = service(store_config(&idp, &store).with_token_revocation(false));
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    get(&mut svc, "/auth/logout", &[&cookie]).await;
+    sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     assert!(revocations(&idp).is_empty());
     assert!(store.load(&key_of(&cookie)).await.unwrap().is_none());
@@ -940,7 +950,7 @@ async fn a_provider_that_refuses_the_revocation_does_not_stop_the_logout() {
     let mut svc = service(store_config(&idp, &store));
     let cookie = session_cookie(&mut svc, &idp).await;
 
-    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+    let response = sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let target = response.headers()[header::LOCATION]
@@ -967,7 +977,7 @@ async fn a_provider_that_is_too_slow_to_revoke_does_not_hold_up_the_logout() {
     let cookie = session_cookie(&mut svc, &idp).await;
 
     let started = std::time::Instant::now();
-    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+    let response = sign_out(&mut svc, "/auth/logout", &[&cookie]).await;
 
     assert!(
         started.elapsed() < Duration::from_secs(7),
@@ -990,8 +1000,11 @@ async fn the_session_is_gone_before_the_provider_is_asked() {
     let mut other = svc.clone();
     let cookie_of_other = cookie.clone();
 
-    let logout =
-        tokio::spawn(async move { get(&mut svc, "/auth/logout", &[&cookie]).await.status() });
+    let logout = tokio::spawn(async move {
+        sign_out(&mut svc, "/auth/logout", &[&cookie])
+            .await
+            .status()
+    });
     tokio::time::sleep(Duration::from_millis(250)).await;
     let during = get(&mut other, "/me", &[&cookie_of_other]).await;
 

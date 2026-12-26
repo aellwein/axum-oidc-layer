@@ -215,7 +215,9 @@ it follows these rules, and a review rejects a change that does not:
 - **A new option has a default** that keeps the behavior of the release before. It is either off, or
   it has the value that was hard-coded before. A new option that `build()` requires is a breaking
   change.
-- **A changed default is a breaking change,** also if the code still compiles.
+- **A changed default is a breaking change,** also if the code still compiles. One exception was
+  made on purpose: since 2.1.0 `strict_logout` is on, because an insecure default weighs more than
+  the rule.
 - **Public types are `#[non_exhaustive]`:** `HostSettings`, `BuildError`, `BuildProblem`, and every
   option enum (`UnknownHosts`, `ClientAuth`, ...), so fields and variants can be added. There are
   no public fields and no struct literals: a value is made by a builder or a constructor.

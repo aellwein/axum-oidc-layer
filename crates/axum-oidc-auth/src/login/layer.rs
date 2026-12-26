@@ -12,8 +12,8 @@ use crate::cache::Cache;
 use super::{
     config::LoginConfig,
     flow::{
-        Shared, handle_callback, handle_logout, load_session, login_url, method_not_allowed,
-        redirect_to, start_login, unauthorized,
+        Shared, cross_site, handle_callback, handle_logout, is_from_this_origin, load_session,
+        login_url, method_not_allowed, redirect_to, start_login, unauthorized,
     },
     session::LoginContext,
 };
@@ -24,7 +24,7 @@ use super::{
 ///
 /// * the login path (default `/auth`) sends the browser to the provider,
 /// * the callback path (the path of the redirect URI) completes the login and
-/// * the logout path (default `/auth/logout`) ends the session.
+/// * the logout path (default `/auth/logout`) ends the session, on a `POST` of this site.
 ///
 /// For all other requests it reads the session cookie and makes the session available to
 /// the [`Session`](super::Session) and [`OptionalSession`](super::OptionalSession)
@@ -126,14 +126,14 @@ where
                 return Ok(if req.method() == Method::GET {
                     start_login(&shared, req.uri().query()).await
                 } else {
-                    method_not_allowed()
+                    method_not_allowed("GET")
                 });
             }
             if path == config.callback_path {
                 return Ok(if req.method() == Method::GET {
                     handle_callback::<T>(&shared, req.uri().query(), req.headers()).await
                 } else {
-                    method_not_allowed()
+                    method_not_allowed("GET")
                 });
             }
             #[cfg(feature = "sessions")]
@@ -143,10 +143,17 @@ where
                 return Ok(super::backchannel::handle(&shared, store, req).await);
             }
             if path == config.logout_path {
-                return Ok(if matches!(*req.method(), Method::GET | Method::POST) {
-                    handle_logout::<T>(&shared, req.headers()).await
-                } else {
-                    method_not_allowed()
+                return Ok(match *req.method() {
+                    Method::POST if config.strict_logout => {
+                        if is_from_this_origin(config, req.headers()) {
+                            handle_logout::<T>(&shared, req.headers()).await
+                        } else {
+                            cross_site()
+                        }
+                    }
+                    _ if config.strict_logout => method_not_allowed("POST"),
+                    Method::GET | Method::POST => handle_logout::<T>(&shared, req.headers()).await,
+                    _ => method_not_allowed("GET"),
                 });
             }
 
