@@ -662,7 +662,7 @@ async fn logout_clears_the_session_and_ends_the_provider_session() {
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
 
-    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+    let response = send(&mut svc, Method::POST, "/auth/logout", &[&session]).await;
 
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let target = location(&response);
@@ -700,7 +700,7 @@ async fn the_id_token_hint_can_be_left_out_of_the_session() {
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
 
-    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+    let response = send(&mut svc, Method::POST, "/auth/logout", &[&session]).await;
 
     assert!(
         !query_of(&location(&response))
@@ -835,7 +835,7 @@ async fn a_logout_without_an_end_session_endpoint_ends_only_the_local_session() 
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
 
-    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+    let response = send(&mut svc, Method::POST, "/auth/logout", &[&session]).await;
 
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&response), "/");
@@ -853,7 +853,7 @@ async fn the_post_logout_target_is_used_when_the_provider_has_no_end_session_end
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
 
-    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+    let response = send(&mut svc, Method::POST, "/auth/logout", &[&session]).await;
 
     assert_eq!(location(&response), "/goodbye");
 }
@@ -866,7 +866,7 @@ async fn an_absolute_post_logout_target_is_not_followed_without_an_end_session_e
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
 
-    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+    let response = send(&mut svc, Method::POST, "/auth/logout", &[&session]).await;
 
     // The browser is not sent to another site by the application itself.
     assert_eq!(location(&response), "/");
@@ -876,7 +876,7 @@ async fn an_absolute_post_logout_target_is_not_followed_without_an_end_session_e
 async fn a_logout_still_works_when_the_provider_cannot_be_reached() {
     let mut svc = service(config_for("http://127.0.0.1:1"));
 
-    let response = get(&mut svc, "/auth/logout", &[]).await;
+    let response = send(&mut svc, Method::POST, "/auth/logout", &[]).await;
 
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&response), "/");

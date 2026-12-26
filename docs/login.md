@@ -61,9 +61,34 @@ How it is secured:
 
 Limits to know about: a stateless session cannot be revoked before it ends, so keep its
 `max_age` (`login(|l| l.session(|s| s.max_age(..)))`) short (default 30 minutes). Access and refresh tokens are not kept and
-the session is not refreshed. Claims are a snapshot from the login. Logout by `GET` can be
-triggered by any site and at most logs the user out. The `sessions` feature, below, lifts the
-first two limits.
+the session is not refreshed. Claims are a snapshot from the login. The `sessions` feature,
+below, lifts these two limits.
+
+### Logout
+
+Sign out with a `POST` to the logout path, from a page of your own origin:
+
+```html
+<form method="post" action="/auth/logout">
+  <button>Sign out</button>
+</form>
+```
+
+Another site cannot log your users out:
+
+- A `GET`, like every method but `POST`, gets `405 Method Not Allowed` with `Allow: POST`.
+- A `POST` from another origin gets `403 Forbidden`. The session stays and no cookie is cleared.
+  `POST` alone would not be enough: the logout clears the cookie also for a request that carries
+  none, which is what a cross-site `POST` looks like with `SameSite=Lax`.
+- The origin is judged by `Sec-Fetch-Site` (`same-origin` or `none`), so another subdomain of
+  your site is refused too. A browser that does not send it is judged by `Origin`, which has to
+  be the origin of the redirect URI. A request with neither header does not come from a current
+  browser and is accepted.
+- The back-channel logout of the provider is not affected.
+
+**Upgrading from 2.0:** a plain link to the logout path gets `405` since 2.1.0. Replace it with
+the form above. `strict_logout(false)` brings back the old behavior, where a link or a form on any
+site can log a user out.
 
 ### Claims from the userinfo endpoint
 
